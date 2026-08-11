@@ -1,0 +1,4 @@
+# pnpm blocks postinstall scripts unless allowed. `sharp` is Next's optional
+# image dependency — the only package here that needs to build anything.
+allowBuilds:
+  sharp: true

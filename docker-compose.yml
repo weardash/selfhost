@@ -1,0 +1,20 @@
+# Self-hosted WearDash front: pairing relay + YAML editor.
+# The relay only carries encrypted boxes; keys are derived from the pairing
+# code in the browser and on the watch.
+#
+#   docker compose up -d             ->  http://<host>:3001
+#   PORT=8080 docker compose up -d   ->  http://<host>:8080
+#
+# Channels are kept in memory: a restart drops in-flight pairings (starting
+# over takes about 30 seconds) and nothing is persisted.
+services:
+  weardash:
+    build: .
+    ports:
+      - "${PORT:-3001}:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -1,0 +1,6 @@
+node_modules/
+.next/
+pnpm-lock.yaml
+
+# Generated on the platform side and vendored here as-is.
+public/schema/

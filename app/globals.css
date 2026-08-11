@@ -1,0 +1,133 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #0a0e15;
+  color: #e9eef6;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+.wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 28px 22px 60px;
+}
+.pair {
+  max-width: 420px;
+  text-align: center;
+  padding-top: 12vh;
+}
+h1 {
+  font-size: 24px;
+  margin: 0 0 8px;
+}
+.muted {
+  color: #93a0b4;
+  font-size: 13.5px;
+}
+.err {
+  color: #e5726b;
+  white-space: pre-wrap;
+}
+.ok {
+  color: #4ecdc4;
+}
+.code {
+  display: block;
+  width: 100%;
+  margin: 18px 0 10px;
+  padding: 12px;
+  font:
+    26px/1 ui-monospace,
+    monospace;
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-transform: uppercase;
+}
+input,
+textarea,
+button {
+  background: #161e2e;
+  color: #e9eef6;
+  border: 1px solid rgba(148, 168, 199, 0.18);
+  border-radius: 9px;
+  padding: 9px 13px;
+  font-size: 14px;
+}
+input:focus,
+textarea:focus {
+  outline: 2px solid rgba(78, 205, 196, 0.4);
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.solid {
+  background: #4ecdc4;
+  color: #04211e;
+  font-weight: 600;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+header .solid {
+  margin-left: auto;
+}
+.pill {
+  color: #4ecdc4;
+  font-size: 13px;
+}
+.editor {
+  width: 100%;
+  min-height: 55vh;
+  font:
+    12.8px/1.7 ui-monospace,
+    monospace;
+  white-space: pre;
+  resize: vertical;
+}
+.issues {
+  margin-top: 10px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.issues .error {
+  color: #e5726b;
+}
+.issues .warning {
+  color: #e0b07d;
+}
+.issues code {
+  opacity: 0.75;
+}
+.secrets {
+  margin-top: 22px;
+  border-top: 1px solid rgba(148, 168, 199, 0.14);
+  padding-top: 14px;
+}
+.secrets h2 {
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.secret {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+.secret input {
+  flex: 1;
+  max-width: 340px;
+}

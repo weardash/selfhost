@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- WearDash ring: 3/4 teal stroke, faded top-right quarter. -->
+  <circle cx="32" cy="32" r="27" fill="none" stroke="rgba(78,205,196,0.3)" stroke-width="10"/>
+  <path d="M59 32 A27 27 0 1 1 32 5" fill="none" stroke="#4ecdc4" stroke-width="10"/>
+</svg>
