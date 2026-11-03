@@ -13,6 +13,10 @@
     "title": {
       "type": "string"
     },
+    "start_screen": {
+      "type": "string",
+      "description": "What the app opens on: `home` (the list of screens, default), `last` (where the app was left: a screen, or the list) or a screen id."
+    },
     "vars": {
       "type": "object",
       "additionalProperties": {
@@ -165,6 +169,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "then_apply": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -234,10 +244,48 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "then_apply": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
               "service"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "set"
+              },
+              "var": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "then_refresh": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "var"
             ],
             "additionalProperties": true
           }
@@ -262,6 +310,12 @@
               "string",
               "number",
               "boolean"
+            ]
+          },
+          "launcher_slot": {
+            "type": [
+              "number",
+              "string"
             ]
           }
         },
@@ -354,6 +408,13 @@
             ]
           },
           "screen": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "widget": {
             "type": [
               "string",
               "number",
@@ -608,6 +669,20 @@
                 "number",
                 "boolean"
               ]
+            },
+            "open": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
             }
           },
           "additionalProperties": true
@@ -758,6 +833,934 @@
                 "number",
                 "boolean"
               ]
+            },
+            "height": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "tile_step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "style": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "orientation": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "buttons": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "range_slider"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "low": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "high": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "min_gap": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param_low": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param_high": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "style": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "orientation": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "height": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "arc_slider"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "caption": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "sweep": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "center": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "thickness": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "ticks": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "style": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "buttons": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "tile_step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "placement": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "arc_range"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "low": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "high": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "min_gap": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param_low": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param_high": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "caption": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "sweep": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "center": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "thickness": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "placement": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "wrap": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "drag_range": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "format": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "ring_select"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "sweep": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "center": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "thickness": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "placement": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "xy_pad"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "shape": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "format": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "param": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "x": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "x_min": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "x_max": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "x_step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "x_param": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "x_unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "y": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "y_min": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "y_max": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "y_step": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "y_param": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "y_unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "colors": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "swipe_confirm"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "label": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "icon": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "action": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "on": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "threshold": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "sweep": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "center": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "thickness": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "placement": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
             }
           },
           "additionalProperties": true
@@ -889,6 +1892,13 @@
                 "number",
                 "boolean"
               ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
             }
           },
           "additionalProperties": true
@@ -950,6 +1960,26 @@
               ]
             },
             "unit": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "debounce_ms": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "haptic": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "key": {
               "type": [
                 "string",
                 "number",
@@ -1093,6 +2123,79 @@
               ]
             }
           },
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "screen"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "id": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "fetch": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "curved_text"
+            },
+            "condition": {
+              "type": "string",
+              "description": "Expression — hidden when falsy. `is_tile` selects the surface."
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "color": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "size": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "hide_time": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          },
+          "required": [
+            "value"
+          ],
           "additionalProperties": true
         }
       ],

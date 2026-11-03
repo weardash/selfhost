@@ -4,7 +4,7 @@
  * Pattern (magic-wormhole style): the watch shows a short one-time code; both
  * sides derive the SAME key from it (Argon2id) and meet on an ephemeral relay
  * channel whose id is a hash of the code. The relay only ever sees the channel
- * id and ciphertext — it cannot read secrets, configs, or anything else.
+ * id and ciphertext - it cannot read secrets, configs, or anything else.
  *
  *   code (9 chars, unambiguous alphabet, ~44.6 bits)
  *   salt      = SHA-256("WearDashV1|" + code)[0..16]
@@ -44,12 +44,12 @@ export function formatCode(code: string): string {
   return code.replace(/(.{3})(?=.)/g, '$1-');
 }
 
-/** Uppercases and strips separators — accepts `abc-def-ghj` etc. */
+/** Uppercases and strips separators - accepts `abc-def-ghj` etc. */
 export function normalizeCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z2-9]/g, '');
 }
 
-/** Argon2id key derivation — intentionally slow (offline brute-force cost). */
+/** Argon2id key derivation - intentionally slow (offline brute-force cost). */
 export async function deriveKey(code: string): Promise<Uint8Array> {
   const s = await sodium();
   const salt = s
@@ -65,7 +65,7 @@ export async function deriveKey(code: string): Promise<Uint8Array> {
   );
 }
 
-/** Public channel id — safe to share with the relay (one-way hash of the code). */
+/** Public channel id - safe to share with the relay (one-way hash of the code). */
 export async function channelId(code: string): Promise<string> {
   const s = await sodium();
   return s.to_hex(s.crypto_hash_sha256(s.from_string(CHANNEL_INFO + code)));
@@ -78,7 +78,7 @@ export async function seal(key: Uint8Array, payload: unknown): Promise<string> {
   return sealWithNonce(key, payload, nonce);
 }
 
-/** Deterministic variant — tests and fixture generation only. */
+/** Deterministic variant - tests and fixture generation only. */
 export async function sealWithNonce(
   key: Uint8Array,
   payload: unknown,

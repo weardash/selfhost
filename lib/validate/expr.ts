@@ -19,7 +19,8 @@ function scanExpression(expr: string, out: ExprRefs) {
   for (const m of cleaned.matchAll(SECRET_USE)) out.secrets.add(m[1]);
   for (const m of cleaned.matchAll(REQ_USE)) out.roots.add(m[1]);
   for (const m of cleaned.matchAll(PATH_ROOT)) {
-    if (m[1] !== 'secrets' && m[1] !== 'req') out.roots.add(m[1]);
+    if (m[1] !== 'secrets' && m[1] !== 'vars' && m[1] !== 'req')
+      out.roots.add(m[1]);
   }
 }
 

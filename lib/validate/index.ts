@@ -6,18 +6,53 @@ import {
   CONNECTOR,
   CONNECTOR_TYPES,
   CONTAINERS,
+  DRAG_SLIDER_STYLES,
+  ENUM_FIELDS,
+  MAX_STEP_BUTTONS,
+  SLIDER_VERTICAL,
+  FETCH_MODES,
+  MAX_DEBOUNCE_MS,
+  OPEN_LINK,
+  WIDGET_KEY,
   FieldSpec,
   HA_SERVICE,
   ObjectSpec,
   ROOT_KEYS,
   SCREEN,
   SECRET_NAME,
+  SLIDER_HEIGHT,
+  SLIDER_STYLE_HEIGHTS,
   SOURCE,
+  STATE_VAR,
   TILE,
   TLS,
   VOICE_MODES,
   COMPLICATION,
   COMPLICATION_TYPES,
+  ARC_DEFAULTS,
+  ARC_SIZE,
+  ARC_SWEEP,
+  ARC_THICKNESS,
+  LAUNCHER_SLOTS,
+  MAX_EDGE_CONTROLS,
+  MAX_RING_OPTIONS,
+  MAX_SCREEN_DEPTH,
+  MAX_TRACK_SEGMENTS,
+  APP_ONLY_CONDITION,
+  START_SCREENS,
+  SWIPE_THRESHOLD,
+  TILE_VERTICAL_MAX,
+  TOP_TEXT_REACH,
+  VALUE_CONTROLS,
+  XY_SIZE,
+  arcCovers,
+  arcDots,
+  arcSegments,
+  arcsOverlap,
+  isTrue,
+  numberOr,
+  trackSegments,
+  type Arc,
 } from './spec';
 import { conditionRefs, newRefs, templateRefs } from './expr';
 
@@ -48,9 +83,89 @@ const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const FORMAT_VERSION = 1;
 
 // Engine built-in roots, never sources to declare. `req` is injected with
-// the response metadata of every source, so a source of that name would be
+// the response metadata of every source, `state` with the local variables
+// written by `type: set` actions, and `control` with the current value of
+// every control named by `key:`, so a source of any of these names would be
 // shadowed and unreadable.
-const BUILTIN_ROOTS = new Set(['is_tile', 'req']);
+const BUILTIN_ROOTS = new Set(['is_tile', 'req', 'state', 'control']);
+
+/** `control.<key>` in a template or a condition: group 1 is the key. */
+const CONTROL_REF = /(?<![\w.'"])control\.([A-Za-z_]\w*)/g;
+
+/**
+ * What one component tree (a screen root, a tile root) shares while it is
+ * walked: which screen owns it, its unconditional `curved_text` blocks, and
+ * the arcs it draws on the screen edge (`placement: edge`).
+ */
+type Tree = {
+  owner?: string;
+  /** The root of a tile, not of a screen: the watch cannot open its controls alone. */
+  tile?: boolean;
+  curved: Path[];
+  edges: { path: Path; arc: Arc; conditional: boolean }[];
+};
+
+/**
+ * `tile_step` on a slider or an arc: the gap between two tappable segments
+ * on a tile. It must cut the range into no more than `maxSegments`, or the
+ * watch falls back to its own cut.
+ */
+function checkTileStep(
+  ctx: Ctx,
+  c: Record<string, unknown>,
+  path: Path,
+  maxSegments: number,
+) {
+  const tileStep = Number(c.tile_step);
+  if (Number.isNaN(tileStep) || tileStep <= 0) {
+    ctx.warning(
+      [...path, 'tile_step'],
+      'expected a positive number: the gap between two segments on a tile (ignored by the watch)',
+    );
+    return;
+  }
+  const min = numberOr(c.min, 0);
+  const max = numberOr(c.max, 100);
+  if (max <= min) return;
+  const segments = Math.ceil((max - min) / tileStep - 1e-9);
+  if (segments > maxSegments)
+    ctx.warning(
+      [...path, 'tile_step'],
+      `\`tile_step\` would cut the range into ${segments} segments, more than the ${maxSegments} a tile can take: the watch cuts it its own way instead`,
+    );
+}
+
+/** Controls a tile cannot set: a tap opens them alone, in quick mode, when they have a `key`. */
+const TAP_OPENS_TYPES = new Set(['range_slider', 'arc_range', 'xy_pad']);
+
+/** Components whose `min`/`max` make a scale. */
+const SCALED_TYPES = new Set([
+  'slider',
+  'range_slider',
+  'stepper',
+  'arc_slider',
+  'arc_range',
+]);
+
+/**
+ * `min` and `max` (or `x_min`/`x_max`, `y_min`/`y_max`) must leave room for
+ * a value: the watch shows an empty scale otherwise, and a complication gauge
+ * would be refused by the system.
+ */
+function checkScale(
+  ctx: Ctx,
+  c: Record<string, unknown>,
+  path: Path,
+  prefix = '',
+) {
+  const min = numberOr(c[`${prefix}min`], 0);
+  const max = numberOr(c[`${prefix}max`], 100);
+  if (max <= min)
+    ctx.error(
+      [...path, `${prefix}max`],
+      `\`${prefix}max\` (${max}) must be above \`${prefix}min\` (${min})`,
+    );
+}
 
 const scalar = (v: unknown): v is string | number | boolean =>
   ['string', 'number', 'boolean'].includes(typeof v);
@@ -66,6 +181,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 type Ctx = {
   error(path: Path, message: string): void;
   warning(path: Path, message: string): void;
+  /** The watch checked for; see [ValidateOptions]. */
+  device: 'wear' | 'apple';
   /** Records the roots and secrets referenced by a templated string. */
   collect(text: string, path: Path, isCondition?: boolean): void;
 
@@ -75,13 +192,33 @@ type Ctx = {
   connectorTypes: Map<string, string>;
   sourceNames: Set<string>;
   actionNames: Set<string>;
+  /** Actions of `type: set`: they take their value from the component. */
+  setActions: Set<string>;
   screenIds: Set<string>;
+  /** Screens by id: what a tile made of a screen, or an include, shows. */
+  screens: Map<string, Record<string, unknown>>;
 
   // References found along the way, resolved by the reference pass.
   actionUses: { name: string; path: Path }[];
+  /** `type: screen` includes; `owner` is the screen that contains them. */
+  screenRefUses: { name: string; owner?: string; path: Path }[];
+  screenIncludes: Map<string, Set<string>>;
+  /** Components named by `key:`, with where each was first declared. */
+  widgetKeys: Map<string, Path>;
+  /** Among them, the keys of controls that hold a value (`control.<key>`). */
+  valueKeys: Set<string>;
+  /**
+   * Keys declared in the root of a tile: `control.<key>` works there, but
+   * the watch only opens (quick mode) a control declared in a screen.
+   */
+  tileKeys: Set<string>;
+  /** Targets of `weardash://` links and of `complications[].widget`. */
+  openUses: { kind: 'screen' | 'widget'; name: string; path: Path }[];
   explicitSourceUses: { name: string; path: Path }[];
   micConnectorUses: { name: string | undefined; path: Path }[];
   rootUses: { name: string; path: Path }[];
+  /** `control.<key>` read by a template: the key must name a control. */
+  controlUses: { name: string; path: Path }[];
   secretUses: { name: string; path: Path }[];
   needsHaConnector: Path | null;
   needsAtvConnector: Path | null;
@@ -90,12 +227,24 @@ type Ctx = {
 const hasConnectorOfType = (ctx: Ctx, t: string) =>
   [...ctx.connectorTypes.values()].includes(t);
 
+export type ValidateOptions = {
+  /**
+   * The watch the config is checked for. The notes that only concern Apple
+   * Watch (its three tile and complication slots, its complication types)
+   * are raised for `apple` only; a Wear OS config is never nagged about them.
+   */
+  device?: 'wear' | 'apple';
+};
+
 /**
  * Validates a YAML/JSON config exactly as the watch will read it: errors mean
  * the watch would fail to parse or the element could never work; warnings are
  * tolerated but probably unintended.
  */
-export function validateConfig(text: string): ValidationResult {
+export function validateConfig(
+  text: string,
+  options: ValidateOptions = {},
+): ValidationResult {
   const issues: Issue[] = [];
   const lc = new LineCounter();
   const doc = parseDocument(text, {
@@ -159,17 +308,30 @@ export function validateConfig(text: string): ValidationResult {
       else templateRefs(text, r);
       r.roots.forEach((name) => ctx.rootUses.push({ name, path }));
       r.secrets.forEach((name) => ctx.secretUses.push({ name, path }));
+      if (r.roots.has('control'))
+        for (const ref of text.matchAll(CONTROL_REF))
+          ctx.controlUses.push({ name: ref[1], path });
     },
+    device: options.device ?? 'wear',
     vars: {},
     secrets: [],
     connectorTypes: new Map(),
     sourceNames: new Set(),
     actionNames: new Set(),
+    setActions: new Set(),
     screenIds: new Set(),
+    screens: new Map(),
     actionUses: [],
+    screenRefUses: [],
+    screenIncludes: new Map(),
+    widgetKeys: new Map(),
+    valueKeys: new Set(),
+    tileKeys: new Set(),
+    openUses: [],
     explicitSourceUses: [],
     micConnectorUses: [],
     rootUses: [],
+    controlUses: [],
     secretUses: [],
     needsHaConnector: null,
     needsAtvConnector: null,
@@ -225,6 +387,15 @@ function checkField(ctx: Ctx, value: unknown, spec: FieldSpec, path: Path) {
           if (typeof v !== 'string') ctx.error([...path, i], 'expected a name');
         });
       break;
+    case 'scalarList':
+      if (!Array.isArray(value))
+        ctx.error(path, 'expected a list of texts or numbers');
+      else
+        value.forEach((v, i) => {
+          if (!scalar(v))
+            ctx.error([...path, i], 'expected a text or a number');
+        });
+      break;
     case 'json':
       walkJsonStrings(ctx, value, path);
       break;
@@ -272,7 +443,7 @@ function checkObject(
 
 // ---------- components ----------
 
-function walkComponent(ctx: Ctx, node: unknown, path: Path) {
+function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
   if (!isPlainObject(node)) {
     ctx.error(path, 'a component must be an object with a `type`');
     return;
@@ -312,7 +483,7 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path) {
         ctx.error([...path, 'children'], 'expected a list of components');
       } else {
         children.forEach((child, i) =>
-          walkComponent(ctx, child, [...path, 'children', i]),
+          walkComponent(ctx, child, [...path, 'children', i], tree),
         );
       }
     }
@@ -342,17 +513,419 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path) {
       name: typeof c.connector === 'string' ? c.connector : undefined,
       path,
     });
-  if (type === 'slider' && !(c.action && c.param))
-    ctx.warning(path, 'slider without `action` + `param` is display-only');
-  if (type === 'button' && !c.action)
+  if (type === 'screen') {
+    if (typeof c.id === 'string' && c.id) {
+      ctx.screenRefUses.push({
+        name: c.id,
+        owner: tree.owner,
+        path: [...path, 'id'],
+      });
+      if (tree.owner) {
+        const included = ctx.screenIncludes.get(tree.owner) ?? new Set();
+        included.add(c.id);
+        ctx.screenIncludes.set(tree.owner, included);
+      }
+    }
+    if (
+      c.fetch !== undefined &&
+      c.fetch !== null &&
+      !(typeof c.fetch === 'string' && FETCH_MODES.has(c.fetch))
+    )
+      ctx.warning(
+        [...path, 'fetch'],
+        'expected `async` (ignored by the watch: this screen will block the render like the others)',
+      );
+  }
+  for (const [field, allowed] of Object.entries(ENUM_FIELDS[type] ?? {})) {
+    const value = c[field];
+    if (value === undefined || value === null) continue;
+    if (!allowed.includes(String(value)))
+      ctx.warning(
+        [...path, field],
+        `expected ${allowed.map((v) => `\`${v}\``).join(' or ')} (the watch falls back to \`${allowed[0]}\`)`,
+      );
+  }
+  // Read like the watch does: `"9000"` is a number to it too
+  const debounce = numberOr(c.debounce_ms, 0);
+  if (debounce < 0 || debounce > MAX_DEBOUNCE_MS)
+    ctx.warning(
+      [...path, 'debounce_ms'],
+      `expected a delay between 0 and ${MAX_DEBOUNCE_MS} ms: the watch sends at most 1.5 s after the first change anyway`,
+    );
+  if (type === 'curved_text' && !c.condition) tree.curved.push(path);
+  // A `set` action takes its value from the component: no `param` to name.
+  const localAction =
+    typeof c.action === 'string' && ctx.setActions.has(c.action);
+  // Without `param` the value goes under `value`: only a missing action
+  // makes a control display-only.
+  if (type === 'slider' && !c.action)
+    ctx.warning(path, 'slider without `action` is display-only');
+  if (SCALED_TYPES.has(type)) checkScale(ctx, c, path);
+  if (type === 'xy_pad' && c.format !== 'hex') {
+    checkScale(ctx, c, path, 'x_');
+    checkScale(ctx, c, path, 'y_');
+  }
+  if (type === 'slider' || type === 'range_slider') {
+    const style = String(c.style ?? (type === 'slider' ? 'wear' : 'fin'));
+    const wantsVertical = c.orientation === 'vertical';
+    // Only a track that is dragged can stand up: the Wear slider and the
+    // joined buttons are horizontal by construction.
+    const vertical =
+      wantsVertical &&
+      (type === 'range_slider' || DRAG_SLIDER_STYLES.has(style));
+    if (wantsVertical && !vertical)
+      ctx.warning(
+        [...path, 'orientation'],
+        '`orientation: vertical` needs `style: pill` or `style: fin` (ignored by the watch)',
+      );
+    if (c.height !== undefined && c.height !== null) {
+      const height = Number(c.height);
+      const bounds = vertical ? SLIDER_VERTICAL : SLIDER_HEIGHT;
+      // A thin track drawn flat keeps its line and its handle: `height`
+      // only applies to what has a height to set
+      const flatFin = !vertical && (type === 'range_slider' || style === 'fin');
+      if (flatFin)
+        ctx.warning(
+          [...path, 'height'],
+          type === 'range_slider'
+            ? '`height` only applies to a vertical range_slider: the length of its track (ignored by the watch)'
+            : '`height` does not apply to a horizontal `fin` slider (ignored by the watch)',
+        );
+      else if (
+        !Number.isNaN(height) &&
+        (height < bounds.min || height > bounds.max)
+      )
+        ctx.warning(
+          [...path, 'height'],
+          vertical
+            ? `the watch draws a vertical slider between ${bounds.min} and ${bounds.max} dp long (default ${bounds.default})`
+            : `the watch draws a slider between ${bounds.min} and ${bounds.max} dp high (default ${SLIDER_STYLE_HEIGHTS[style] ?? bounds.default})`,
+        );
+    }
+    if (
+      type === 'slider' &&
+      c.tile_step !== undefined &&
+      c.tile_step !== null
+    ) {
+      if (!DRAG_SLIDER_STYLES.has(style))
+        ctx.warning(
+          [...path, 'tile_step'],
+          '`tile_step` only applies to `style: pill` and `style: fin` (ignored by the watch)',
+        );
+      else
+        checkTileStep(
+          ctx,
+          c,
+          path,
+          // A vertical track is capped on a tile, and a short track has
+          // fewer segments: `tile_step` must fit in those
+          vertical
+            ? trackSegments(
+                Math.min(
+                  Math.min(
+                    Math.max(
+                      numberOr(c.height, SLIDER_VERTICAL.default),
+                      SLIDER_VERTICAL.min,
+                    ),
+                    SLIDER_VERTICAL.max,
+                  ),
+                  TILE_VERTICAL_MAX,
+                ),
+              )
+            : MAX_TRACK_SEGMENTS,
+        );
+    }
+    if (type === 'slider' && style === 'steps') {
+      const min = numberOr(c.min, 0);
+      const max = numberOr(c.max, 100);
+      const step = numberOr(c.step, 1);
+      const levels =
+        step > 0 && max > min ? Math.floor((max - min) / step + 1e-9) + 1 : 0;
+      if (levels > MAX_STEP_BUTTONS)
+        ctx.warning(
+          [...path, 'step'],
+          `\`style: steps\` draws at most ${MAX_STEP_BUTTONS} buttons, this range has ${levels} levels: use a larger \`step\``,
+        );
+      else if (
+        Array.isArray(c.labels) &&
+        c.labels.length > 0 &&
+        c.labels.length !== levels
+      )
+        ctx.warning(
+          [...path, 'labels'],
+          `expected ${levels} labels, one per level (ignored by the watch, which shows the values)`,
+        );
+    }
+    if (isTrue(c.buttons) && (vertical || !DRAG_SLIDER_STYLES.has(style)))
+      ctx.warning(
+        [...path, 'buttons'],
+        '`buttons` only applies to a horizontal `pill` or `fin` slider',
+      );
+  }
+  if (type === 'range_slider') {
+    if (!c.action)
+      ctx.warning(path, 'range_slider without `action` is display-only');
+    else if (localAction)
+      ctx.warning(
+        [...path, 'action'],
+        'a `set` action writes one variable: only the low value of the range would be kept',
+      );
+    for (const side of ['low', 'high'])
+      if (!c[side])
+        ctx.warning(
+          path,
+          `range_slider without \`${side}\` cannot show its range`,
+        );
+  }
+  const arcDefaults = ARC_DEFAULTS[type];
+  if (arcDefaults) {
+    const edge = c.placement === 'edge';
+    const sweep = numberOr(c.sweep, arcDefaults.sweep);
+    if (sweep < ARC_SWEEP.min || sweep > ARC_SWEEP.max)
+      ctx.warning(
+        [...path, 'sweep'],
+        `the watch draws an arc between ${ARC_SWEEP.min} and ${ARC_SWEEP.max} degrees`,
+      );
+    const thickness = numberOr(c.thickness, arcDefaults.thickness);
+    if (thickness < ARC_THICKNESS.min || thickness > ARC_THICKNESS.max)
+      ctx.warning(
+        [...path, 'thickness'],
+        `the watch draws an arc between ${ARC_THICKNESS.min} and ${ARC_THICKNESS.max} dp thick`,
+      );
+    if (
+      type === 'arc_slider' &&
+      c.tile_step !== undefined &&
+      c.tile_step !== null
+    )
+      checkTileStep(
+        ctx,
+        c,
+        path,
+        c.style === 'dots' ? arcDots(sweep, edge) : arcSegments(sweep, edge),
+      );
+    if (type === 'arc_slider' && isTrue(c.buttons) && sweep >= 360)
+      ctx.warning(
+        [...path, 'buttons'],
+        '`buttons` puts an arrow past each end of the arc: a full ring has no ends, so none is drawn',
+      );
+    // A `swipe_confirm` in the list is a straight track: its arc fields only
+    // describe the edge form.
+    const dial = type !== 'swipe_confirm';
+    if (c.size !== undefined && c.size !== null && dial) {
+      const size = Number(c.size);
+      if (edge)
+        ctx.warning(
+          [...path, 'size'],
+          '`size` only applies to a dial in the list: an edge arc follows the screen',
+        );
+      else if (
+        !Number.isNaN(size) &&
+        (size < ARC_SIZE.min || size > ARC_SIZE.max)
+      )
+        ctx.warning(
+          [...path, 'size'],
+          `the watch draws a dial between ${ARC_SIZE.min} and ${ARC_SIZE.max} dp wide (default ${ARC_SIZE.default})`,
+        );
+    }
+    if (edge)
+      tree.edges.push({
+        path,
+        arc: {
+          sweep: Math.min(Math.max(sweep, ARC_SWEEP.min), ARC_SWEEP.max),
+          center: numberOr(c.center, arcDefaults.center),
+        },
+        conditional: Boolean(c.condition),
+      });
+  }
+  if (type === 'arc_slider' && !c.action)
+    ctx.warning(path, 'arc_slider without `action` is display-only');
+  if (type === 'arc_range') {
+    if (!c.action)
+      ctx.warning(path, 'arc_range without `action` is display-only');
+    else if (localAction)
+      ctx.warning(
+        [...path, 'action'],
+        'a `set` action writes one variable: only the low value of the range would be kept',
+      );
+    for (const side of ['low', 'high'])
+      if (!c[side])
+        ctx.warning(
+          path,
+          `arc_range without \`${side}\` cannot show its range`,
+        );
+    if (isTrue(c.wrap) && numberOr(c.sweep, ARC_DEFAULTS.arc_range.sweep) < 360)
+      ctx.warning(
+        [...path, 'wrap'],
+        '`wrap` needs a full ring, `sweep: 360` (ignored by the watch)',
+      );
+    if (c.format !== undefined && c.format !== null && c.format !== 'time')
+      ctx.warning(
+        [...path, 'format'],
+        'expected `time` (ignored by the watch, which shows plain numbers)',
+      );
+  }
+  if (type === 'ring_select') {
+    const options = Array.isArray(c.options) ? c.options.map(String) : [];
+    if (options.length === 0)
+      ctx.warning(path, 'ring_select without `options` has nothing to choose');
+    else if (options.length > MAX_RING_OPTIONS)
+      ctx.warning(
+        [...path, 'options'],
+        `the watch shows at most ${MAX_RING_OPTIONS} options, the others are left out`,
+      );
+    if (new Set(options).size !== options.length)
+      ctx.warning(
+        [...path, 'options'],
+        'the same option appears twice: the watch could not tell which one is selected',
+      );
+    if (
+      Array.isArray(c.labels) &&
+      c.labels.length > 0 &&
+      c.labels.length !== options.length
+    )
+      ctx.warning(
+        [...path, 'labels'],
+        `expected ${options.length} labels, one per option (ignored by the watch, which shows the options)`,
+      );
+    if (!c.action)
+      ctx.warning(path, 'ring_select without `action` is display-only');
+    if (!c.value)
+      ctx.warning(
+        path,
+        "ring_select without `value` can't show the current option",
+      );
+  }
+  if (type === 'xy_pad' && c.format === 'hex') {
+    // One `#rrggbb` colour in and out: `value` and `param` instead of the axes
+    if (!c.action) ctx.warning(path, 'xy_pad without `action` is display-only');
+    if (!c.value)
+      ctx.warning(
+        path,
+        'xy_pad with `format: hex` needs `value` to show its colour',
+      );
+    if (c.shape !== 'wheel')
+      ctx.warning(
+        [...path, 'format'],
+        '`format: hex` reads a colour wheel: add `shape: wheel` (the watch draws a square otherwise)',
+      );
+    for (const axis of ['x', 'y', 'x_param', 'y_param'])
+      if (c[axis] !== undefined && c[axis] !== null)
+        ctx.warning(
+          [...path, axis],
+          `\`${axis}\` is not used with \`format: hex\`: the colour comes from \`value\` and goes under \`param\``,
+        );
+  } else if (type === 'xy_pad') {
+    if (!c.action) ctx.warning(path, 'xy_pad without `action` is display-only');
+    else if (localAction)
+      ctx.warning(
+        [...path, 'action'],
+        'a `set` action writes one variable: only one of the two values would be kept',
+      );
+    for (const axis of ['x', 'y'])
+      if (!c[axis])
+        ctx.warning(
+          path,
+          `xy_pad without \`${axis}\` cannot show its position`,
+        );
+    if (String(c.x_param ?? 'x') === String(c.y_param ?? 'y'))
+      ctx.error(
+        [...path, 'y_param'],
+        '`x_param` and `y_param` are the same name: one value would overwrite the other',
+      );
+  }
+  if (type === 'xy_pad') {
+    if (c.size !== undefined && c.size !== null) {
+      const size = Number(c.size);
+      if (!Number.isNaN(size) && (size < XY_SIZE.min || size > XY_SIZE.max))
+        ctx.warning(
+          [...path, 'size'],
+          `the watch draws a pad between ${XY_SIZE.min} and ${XY_SIZE.max} dp wide (default ${XY_SIZE.default})`,
+        );
+    }
+    if (Array.isArray(c.colors) && c.colors.length > 0) {
+      if (c.shape === 'wheel')
+        ctx.warning(
+          [...path, 'colors'],
+          '`colors` only applies to `shape: square`: a wheel paints the hues',
+        );
+      else if (c.colors.length !== 2)
+        ctx.warning(
+          [...path, 'colors'],
+          'expected two colors: the left side, then the right side',
+        );
+    }
+  }
+  if (type === 'swipe_confirm') {
+    if (!c.action)
+      ctx.warning(path, 'swipe_confirm without `action` does nothing');
+    if (c.threshold !== undefined && c.threshold !== null) {
+      const threshold = Number(c.threshold);
+      if (
+        !Number.isNaN(threshold) &&
+        (threshold < SWIPE_THRESHOLD.min || threshold > SWIPE_THRESHOLD.max)
+      )
+        ctx.warning(
+          [...path, 'threshold'],
+          `expected a share of the track between ${SWIPE_THRESHOLD.min} and ${SWIPE_THRESHOLD.max} (default ${SWIPE_THRESHOLD.default})`,
+        );
+    }
+  }
+  if (c.key !== undefined && c.key !== null) {
+    const key = String(c.key);
+    if (!WIDGET_KEY.test(key)) {
+      ctx.error(
+        [...path, 'key'],
+        '`key` is made of letters, digits, `_`, `-` and `.` (it is the name in `weardash://widget/<key>`)',
+      );
+    } else if (ctx.widgetKeys.has(key)) {
+      ctx.error(
+        [...path, 'key'],
+        `\`key: ${key}\` is already used by another component: a link could not tell them apart`,
+      );
+    } else {
+      ctx.widgetKeys.set(key, path);
+      if (VALUE_CONTROLS.has(type)) ctx.valueKeys.add(key);
+      if (tree.tile) {
+        ctx.tileKeys.add(key);
+        // These controls cannot be set from a tile: a tap opens them alone,
+        // which the watch only does for a control declared in a screen.
+        if (TAP_OPENS_TYPES.has(type))
+          ctx.warning(
+            [...path, 'key'],
+            `\`key: ${key}\` is declared in a tile: a tap on this ${type} cannot open it alone, the watch only opens controls declared in a screen (the tile can be made of that screen instead)`,
+          );
+      }
+    }
+  }
+  if (type === 'button' && c.open !== undefined && c.open !== null) {
+    const link = OPEN_LINK.exec(String(c.open).trim());
+    if (!link) {
+      ctx.error(
+        [...path, 'open'],
+        'expected `weardash://screen/<id>` or `weardash://widget/<key>?mode=quick`',
+      );
+    } else {
+      ctx.openUses.push({
+        kind: link[1].toLowerCase() as 'screen' | 'widget',
+        name: link[2],
+        path: [...path, 'open'],
+      });
+    }
+    if (c.action)
+      ctx.warning(
+        [...path, 'action'],
+        'a button with `open` opens its target and never runs `action`',
+      );
+  }
+  if (type === 'button' && !c.action && !c.open)
     ctx.warning(path, 'button without `action` does nothing');
   if (type === 'toggle') {
     if (!c.action) ctx.warning(path, 'toggle without `action` does nothing');
     if (!c.value)
       ctx.warning(path, "toggle without `value` can't show its state");
   }
-  if (type === 'stepper' && !(c.action && c.param))
-    ctx.warning(path, 'stepper without `action` + `param` is display-only');
+  if (type === 'stepper' && !c.action)
+    ctx.warning(path, 'stepper without `action` is display-only');
   if (type === 'input' && !c.action)
     ctx.warning(path, 'input without `action` does nothing');
   if (type === 'voice') {
@@ -363,10 +936,56 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path) {
     if (typeof c.max_duration === 'number' && c.max_duration > 60) {
       ctx.warning(
         [...path, 'max_duration'],
-        'very long capture — the watch buffers it all in memory',
+        'very long capture - the watch buffers it all in memory',
       );
     }
   }
+}
+
+/** Walks one whole tree (a screen or tile root), then checks it as a whole. */
+function walkTree(
+  ctx: Ctx,
+  root: unknown,
+  path: Path,
+  owner?: string,
+  tile = false,
+) {
+  const tree: Tree = { owner, tile, curved: [], edges: [] };
+  walkComponent(ctx, root, path, tree);
+  if (tree.curved.length > 1)
+    ctx.warning(
+      tree.curved[1],
+      'several `curved_text` without `condition`: only the first one is drawn',
+    );
+
+  // Edge arcs share one ring, the screen edge. The watch keeps the first
+  // ones written and drops whatever overlaps them. Arcs under a `condition`
+  // may never be shown together, so only the unconditional ones are compared.
+  const always = tree.edges.filter((edge) => !edge.conditional);
+  const kept: typeof always = [];
+  for (const edge of always) {
+    if (kept.some((other) => arcsOverlap(other.arc, edge.arc)))
+      ctx.warning(
+        edge.path,
+        'this edge arc overlaps another one written before it: the watch only draws the first',
+      );
+    else if (kept.length >= MAX_EDGE_CONTROLS)
+      ctx.warning(
+        edge.path,
+        `the watch draws at most ${MAX_EDGE_CONTROLS} edge arcs on a screen`,
+      );
+    else kept.push(edge);
+  }
+  // An arc that covers the top of the screen takes the place of the time
+  // and of the curved text. Losing the time is the point of a full-screen
+  // dial; losing a text that was written on purpose deserves a word.
+  if (tree.curved.length)
+    for (const edge of tree.edges)
+      if (arcCovers(edge.arc, 0, TOP_TEXT_REACH))
+        ctx.warning(
+          edge.path,
+          'this edge arc covers the top of the screen: the `curved_text` is not drawn while it shows',
+        );
 }
 
 // ---------- top level ----------
@@ -384,6 +1003,23 @@ function checkTopLevel(ctx: Ctx, cfg: Record<string, unknown>) {
   if (cfg.vars !== undefined)
     checkField(ctx, cfg.vars, { kind: 'stringMap' }, ['vars']);
 
+  // Defaults of the local state. Plain values: they are not templated.
+  if (cfg.state !== undefined && cfg.state !== null) {
+    if (!isPlainObject(cfg.state)) {
+      ctx.error(['state'], 'expected a map of default values');
+    } else {
+      for (const [name, value] of Object.entries(cfg.state)) {
+        if (!STATE_VAR.test(name))
+          ctx.error(
+            ['state', name],
+            'state variable names use letters, digits and `_`',
+          );
+        if (!scalar(value))
+          ctx.error(['state', name], 'expected a text, number or boolean');
+      }
+    }
+  }
+
   if (cfg.version !== undefined) {
     if (
       typeof cfg.version !== 'number' ||
@@ -397,7 +1033,7 @@ function checkTopLevel(ctx: Ctx, cfg: Record<string, unknown>) {
     } else if (cfg.version > FORMAT_VERSION) {
       ctx.warning(
         ['version'],
-        `this config declares format version ${cfg.version} — this editor knows version ${FORMAT_VERSION}; newer fields may be ignored`,
+        `this config declares format version ${cfg.version} - this editor knows version ${FORMAT_VERSION}; newer fields may be ignored`,
       );
     }
   }
@@ -490,7 +1126,7 @@ function checkSources(ctx: Ctx, cfg: Record<string, unknown>) {
         // The watch runs Java regexes, which accept leading inline
         // modifiers like `(?m)`. JavaScript spells those as flags and
         // would reject them, so they are peeled off before the syntax
-        // check — everything after them is the same dialect.
+        // check - everything after them is the same dialect.
         new RegExp(pattern.replace(/^\(\?[imsux]+\)/, ''));
       } catch (e) {
         ctx.error(
@@ -561,12 +1197,22 @@ function checkActions(ctx: Ctx, cfg: Record<string, unknown>) {
       )
         ctx.needsHaConnector = path;
     }
-    const tr = def.then_refresh;
-    if (Array.isArray(tr))
-      tr.forEach((s, i) => {
+    if (kind === 'set') {
+      ctx.setActions.add(name);
+      if (typeof def.var === 'string' && !STATE_VAR.test(def.var))
+        ctx.error(
+          [...path, 'var'],
+          '`var` must be a name made of letters, digits and `_` (read back as `state.<var>`)',
+        );
+    }
+    for (const field of ['then_refresh', 'then_apply'] as const) {
+      const names = def[field];
+      if (!Array.isArray(names)) continue;
+      names.forEach((s, i) => {
         if (typeof s === 'string' && !ctx.sourceNames.has(s))
-          ctx.error([...path, 'then_refresh', i], `unknown source \`${s}\``);
+          ctx.error([...path, field, i], `unknown source \`${s}\``);
       });
+    }
   }
 }
 
@@ -590,7 +1236,7 @@ function checkTls(ctx: Ctx, cfg: Record<string, unknown>) {
     if (host !== host.toLowerCase()) {
       ctx.warning(
         path,
-        'hostnames are matched in lowercase — write it lowercase',
+        'hostnames are matched in lowercase - write it lowercase',
       );
     }
     if (!isPlainObject(def)) {
@@ -601,7 +1247,7 @@ function checkTls(ctx: Ctx, cfg: Record<string, unknown>) {
     if (!def.ca && !def.client_p12) {
       ctx.warning(
         path,
-        'empty tls entry — declare `ca:` (PEM) and/or `client_p12:` (secret name)',
+        'empty tls entry - declare `ca:` (PEM) and/or `client_p12:` (secret name)',
       );
     }
     if (typeof def.ca === 'string' && !def.ca.includes('BEGIN CERTIFICATE')) {
@@ -630,6 +1276,8 @@ function checkScreens(ctx: Ctx, cfg: Record<string, unknown>) {
     ctx.error(['screens'], 'expected a list of screens');
   }
   const screens = Array.isArray(cfg.screens) ? cfg.screens : [];
+  /** Launcher slot → id of the first screen that asked for it. */
+  const slots = new Map<number, string>();
   screens.forEach((s, i) => {
     const path: Path = ['screens', i];
     if (!isPlainObject(s)) {
@@ -640,16 +1288,77 @@ function checkScreens(ctx: Ctx, cfg: Record<string, unknown>) {
     if (typeof s.id === 'string' && s.id) {
       if (ctx.screenIds.has(s.id))
         ctx.error([...path, 'id'], `duplicate screen id \`${s.id}\``);
+      else ctx.screens.set(s.id, s);
       ctx.screenIds.add(s.id);
     }
+    if (s.launcher_slot !== undefined && s.launcher_slot !== null) {
+      const slot = Number(s.launcher_slot);
+      // Not a number at all: `checkObject` has already said so
+      if (Number.isNaN(slot)) {
+        /* already reported */
+      } else if (!Number.isInteger(slot) || slot < 1 || slot > LAUNCHER_SLOTS)
+        ctx.warning(
+          [...path, 'launcher_slot'],
+          `expected a slot from 1 to ${LAUNCHER_SLOTS}: the watch app has ${LAUNCHER_SLOTS} launcher shortcuts (ignored by the watch)`,
+        );
+      else if (slots.has(slot))
+        ctx.warning(
+          [...path, 'launcher_slot'],
+          `launcher slot ${slot} is already taken by screen \`${slots.get(slot)}\`: only that one gets the shortcut`,
+        );
+      else slots.set(slot, String(s.id ?? ''));
+    }
     if (s.root !== undefined && s.root !== null)
-      walkComponent(ctx, s.root, [...path, 'root']);
+      walkTree(
+        ctx,
+        s.root,
+        [...path, 'root'],
+        typeof s.id === 'string' && s.id ? s.id : undefined,
+      );
   });
   if (screens.length === 0)
     ctx.warning(
       ['screens'],
-      'no screens — the watch will have nothing to show',
+      'no screens - the watch will have nothing to show',
     );
+
+  // What the app opens on: the home list, the last screen, or a given one.
+  if (cfg.start_screen !== undefined && cfg.start_screen !== null) {
+    const start = String(cfg.start_screen).trim();
+    if (!scalar(cfg.start_screen)) {
+      ctx.error(['start_screen'], 'expected `home`, `last` or a screen id');
+    } else if (START_SCREENS.includes(start)) {
+      if (ctx.screenIds.has(start))
+        ctx.warning(
+          ['start_screen'],
+          `\`${start}\` is a keyword here, not the screen of that id: rename the screen to open the app on it`,
+        );
+    } else if (!ctx.screenIds.has(start)) {
+      ctx.warning(
+        ['start_screen'],
+        `unknown screen \`${start}\`: the app will open on its home list (expected \`home\`, \`last\` or a screen id)`,
+      );
+    }
+  }
+}
+
+/**
+ * How many `xy_pad` a tile would show: the blocks of its tree, includes
+ * followed, except those a `!is_tile` condition keeps off tiles.
+ */
+function padsOnTile(ctx: Ctx, root: unknown, trail: string[] = []): number {
+  if (!isPlainObject(root)) return 0;
+  if (APP_ONLY_CONDITION.test(String(root.condition ?? ''))) return 0;
+  if (root.type === 'xy_pad') return 1;
+  if (root.type === 'screen' && typeof root.id === 'string') {
+    if (trail.includes(root.id) || trail.length >= MAX_SCREEN_DEPTH) return 0;
+    return padsOnTile(ctx, ctx.screens.get(root.id)?.root, [...trail, root.id]);
+  }
+  const children = Array.isArray(root.children) ? root.children : [];
+  return children.reduce(
+    (n: number, child) => n + padsOnTile(ctx, child, trail),
+    0,
+  );
 }
 
 function checkTiles(ctx: Ctx, cfg: Record<string, unknown>) {
@@ -679,8 +1388,25 @@ function checkTiles(ctx: Ctx, cfg: Record<string, unknown>) {
     )
       ctx.error([...path, 'screen'], `unknown screen \`${t.screen}\``);
     if (t.root !== undefined && t.root !== null)
-      walkComponent(ctx, t.root, [...path, 'root']);
+      walkTree(ctx, t.root, [...path, 'root'], undefined, true);
+    // Un pavé XY ne se règle pas d'un tap : sur une tuile il n'est qu'une
+    // image, et un tap l'ouvre dans l'app. Mieux vaut l'en garder.
+    const root =
+      t.root ??
+      (typeof t.screen === 'string'
+        ? ctx.screens.get(t.screen)?.root
+        : undefined);
+    if (root !== undefined && root !== null && padsOnTile(ctx, root) > 0)
+      ctx.warning(
+        path,
+        'an xy_pad cannot be set from a tile: it is shown read-only and a tap opens it in quick mode. Hide it there with `condition: "!is_tile"` and keep the tile for taps',
+      );
   });
+  if (tiles.length > 3 && ctx.device === 'apple')
+    ctx.warning(
+      ['tiles'],
+      'Apple Watch has 3 tile slots - tiles beyond the third reach Wear OS only',
+    );
 }
 
 // ---------- complications ----------
@@ -714,6 +1440,13 @@ function checkComplications(ctx: Ctx, cfg: Record<string, unknown>) {
     if (!comp.value && comp.type !== 'monochromatic_image') {
       ctx.warning(path, 'complication without `value` shows nothing');
     }
+    if (comp.type === 'ranged_value') checkScale(ctx, comp, path);
+    if (comp.type === 'monochromatic_image' && ctx.device === 'apple') {
+      ctx.warning(
+        [...path, 'type'],
+        'Apple Watch has no icon-only complications - rendered there as short text',
+      );
+    }
     if (
       typeof comp.screen === 'string' &&
       comp.screen &&
@@ -721,7 +1454,20 @@ function checkComplications(ctx: Ctx, cfg: Record<string, unknown>) {
     ) {
       ctx.error([...path, 'screen'], `unknown screen \`${comp.screen}\``);
     }
+    // Tap opens one control alone (quick mode). Resolved by the reference
+    // pass, once every component key is known.
+    if (typeof comp.widget === 'string' && comp.widget)
+      ctx.openUses.push({
+        kind: 'widget',
+        name: comp.widget,
+        path: [...path, 'widget'],
+      });
   });
+  if (complications.length > 3 && ctx.device === 'apple')
+    ctx.warning(
+      ['complications'],
+      'Apple Watch has 3 complication slots - complications beyond the third reach Wear OS only',
+    );
 }
 
 // ---------- reference pass ----------
@@ -742,7 +1488,7 @@ function referencePass(ctx: Ctx) {
         `unknown connector \`${use.name}\` (falls back to the first atv one)`,
       );
     if (!hasConnectorOfType(ctx, 'atv'))
-      ctx.warning(use.path, 'mic needs an `atv` connector — none is declared');
+      ctx.warning(use.path, 'mic needs an `atv` connector - none is declared');
   }
   if (ctx.needsHaConnector)
     ctx.error(
@@ -760,6 +1506,73 @@ function referencePass(ctx: Ctx) {
       ['sources', 'req'],
       '`req` is reserved: it carries the response metadata of every source (`req.<source>.ok`)',
     );
+  }
+  if (ctx.sourceNames.has('state')) {
+    ctx.error(
+      ['sources', 'state'],
+      '`state` is reserved: it carries the local variables written by `type: set` actions (`state.<var>`)',
+    );
+  }
+  if (ctx.sourceNames.has('control')) {
+    ctx.error(
+      ['sources', 'control'],
+      '`control` is reserved: it carries the current value of the controls named by `key:` (`control.<key>`)',
+    );
+  }
+  // `control.<key>` reads a control: the key must be one that holds a value.
+  const seenControlWarn = new Set<string>();
+  for (const use of ctx.controlUses) {
+    if (ctx.valueKeys.has(use.name) || seenControlWarn.has(use.name)) continue;
+    seenControlWarn.add(use.name);
+    ctx.warning(
+      use.path,
+      ctx.widgetKeys.has(use.name)
+        ? `\`control.${use.name}\` reads a block that holds no value: only sliders, steppers, arcs, selectors and pads have one`
+        : `\`control.${use.name}\` reads no control: give \`key: ${use.name}\` to the slider or the arc whose value this shows`,
+    );
+  }
+
+  // Screen includes: the target must exist, and a screen must not end up
+  // including itself (the watch stops at the loop and draws a placeholder).
+  const reaches = (
+    from: string,
+    target: string,
+    seen: Set<string>,
+  ): boolean => {
+    for (const next of ctx.screenIncludes.get(from) ?? []) {
+      if (next === target) return true;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (reaches(next, target, seen)) return true;
+    }
+    return false;
+  };
+  for (const use of ctx.screenRefUses) {
+    if (!ctx.screenIds.has(use.name)) {
+      ctx.error(use.path, `unknown screen \`${use.name}\``);
+    } else if (
+      use.owner &&
+      (use.name === use.owner || reaches(use.name, use.owner, new Set()))
+    ) {
+      ctx.error(
+        use.path,
+        `screen \`${use.owner}\` ends up including itself through \`${use.name}\``,
+      );
+    }
+  }
+  for (const use of ctx.openUses) {
+    if (use.kind === 'screen' && !ctx.screenIds.has(use.name))
+      ctx.error(use.path, `unknown screen \`${use.name}\``);
+    if (use.kind === 'widget' && !ctx.widgetKeys.has(use.name))
+      ctx.error(
+        use.path,
+        `no component has \`key: ${use.name}\`: give that key to the control this should open`,
+      );
+    else if (use.kind === 'widget' && ctx.tileKeys.has(use.name))
+      ctx.warning(
+        use.path,
+        `\`key: ${use.name}\` is declared in a tile: the watch only opens controls declared in a screen (the tile can be made of that screen instead)`,
+      );
   }
   const seenRootWarn = new Set<string>();
   for (const use of ctx.rootUses) {
