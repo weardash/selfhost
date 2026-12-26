@@ -13,7 +13,8 @@ What it does:
 - **YAML editor with validation.** The full WearDash format rules run as you
   type: errors block sending, warnings point at likely mistakes. The JSON
   Schema is included under `public/schema/` and works with
-  `yaml-language-server` in editors.
+  `yaml-language-server` in editors. The rules checked are those of the Wear
+  OS app.
 - **Secrets.** Token values and mTLS `.p12` files are encrypted in the
   browser and stored only on the watch.
 

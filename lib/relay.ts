@@ -27,7 +27,7 @@ const MAX_CHANNELS = 1000;
 const MAX_BOX_BYTES = 256 * 1024;
 const ID_RE = /^[0-9a-f]{64}$/;
 
-// Survives `next dev` hot reloads, same trick as the Prisma client.
+// Kept on globalThis to survive `next dev` hot reloads.
 const globalStore = globalThis as unknown as { __relay?: Map<string, Channel> };
 const channels = (globalStore.__relay ??= new Map());
 

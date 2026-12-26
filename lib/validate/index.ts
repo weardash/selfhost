@@ -135,6 +135,17 @@ function checkTileStep(
     );
 }
 
+/**
+ * On Apple Watch a tile is a widget, and a widget sets no value: there is
+ * nothing for `tile_step` to cut.
+ */
+function appleTileStep(ctx: Ctx, path: Path) {
+  ctx.warning(
+    [...path, 'tile_step'],
+    '`tile_step` has no effect on Apple Watch - a widget has no segments to tap: it shows the value, and the control is set in the app',
+  );
+}
+
 /** Controls a tile cannot set: a tap opens them alone, in quick mode, when they have a `key`. */
 const TAP_OPENS_TYPES = new Set(['range_slider', 'arc_range', 'xy_pad']);
 
@@ -222,6 +233,8 @@ type Ctx = {
   secretUses: { name: string; path: Path }[];
   needsHaConnector: Path | null;
   needsAtvConnector: Path | null;
+  /** The Apple Watch note on `atv` actions is raised once, on the first one. */
+  appleAtvNoted: boolean;
 };
 
 const hasConnectorOfType = (ctx: Ctx, t: string) =>
@@ -230,7 +243,8 @@ const hasConnectorOfType = (ctx: Ctx, t: string) =>
 export type ValidateOptions = {
   /**
    * The watch the config is checked for. The notes that only concern Apple
-   * Watch (its three tile and complication slots, its complication types)
+   * Watch (its three tile and complication slots, its complication types,
+   * what a Smart Stack widget keeps of a tile, the Android TV connector)
    * are raised for `apple` only; a Wear OS config is never nagged about them.
    */
   device?: 'wear' | 'apple';
@@ -335,6 +349,7 @@ export function validateConfig(
     secretUses: [],
     needsHaConnector: null,
     needsAtvConnector: null,
+    appleAtvNoted: false,
   };
 
   checkTopLevel(ctx, cfg);
@@ -345,6 +360,7 @@ export function validateConfig(
   checkScreens(ctx, cfg);
   checkTiles(ctx, cfg);
   checkComplications(ctx, cfg);
+  if (ctx.device === 'apple') checkAppleRefresh(ctx, cfg);
   referencePass(ctx);
 
   return finish(issues);
@@ -508,11 +524,17 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
     c.source
   )
     ctx.explicitSourceUses.push({ name: c.source, path: [...path, 'source'] });
-  if (type === 'mic')
+  if (type === 'mic') {
     ctx.micConnectorUses.push({
       name: typeof c.connector === 'string' ? c.connector : undefined,
       path,
     });
+    if (ctx.device === 'apple')
+      ctx.warning(
+        path,
+        'the `mic` block does nothing on Apple Watch - Android TV voice search is not available there',
+      );
+  }
   if (type === 'screen') {
     if (typeof c.id === 'string' && c.id) {
       ctx.screenRefUses.push({
@@ -553,6 +575,20 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
       `expected a delay between 0 and ${MAX_DEBOUNCE_MS} ms: the watch sends at most 1.5 s after the first change anyway`,
     );
   if (type === 'curved_text' && !c.condition) tree.curved.push(path);
+  // No round edge to follow on Apple Watch: the text is the title of the
+  // screen, drawn by the system, and the header of a widget.
+  if (type === 'curved_text' && ctx.device === 'apple') {
+    const unused = ['color', 'size', 'hide_time'].filter((field) =>
+      field === 'hide_time'
+        ? isTrue(c[field])
+        : c[field] !== undefined && c[field] !== null,
+    );
+    if (unused.length > 0)
+      ctx.warning(
+        [...path, unused[0]],
+        `${quoted(unused)} ${unused.length > 1 ? 'have' : 'has'} no effect on Apple Watch - the curved text is the title of the screen there, and the header of a widget`,
+      );
+  }
   // A `set` action takes its value from the component: no `param` to name.
   const localAction =
     typeof c.action === 'string' && ctx.setActions.has(c.action);
@@ -607,7 +643,8 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
       c.tile_step !== undefined &&
       c.tile_step !== null
     ) {
-      if (!DRAG_SLIDER_STYLES.has(style))
+      if (ctx.device === 'apple') appleTileStep(ctx, path);
+      else if (!DRAG_SLIDER_STYLES.has(style))
         ctx.warning(
           [...path, 'tile_step'],
           '`tile_step` only applies to `style: pill` and `style: fin` (ignored by the watch)',
@@ -687,7 +724,20 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
         `the watch draws an arc between ${ARC_SWEEP.min} and ${ARC_SWEEP.max} degrees`,
       );
     const thickness = numberOr(c.thickness, arcDefaults.thickness);
-    if (thickness < ARC_THICKNESS.min || thickness > ARC_THICKNESS.max)
+    // The Apple Watch screen is not round: an edge `swipe_confirm` is the
+    // straight track of the list there, which has its own height.
+    if (
+      type === 'swipe_confirm' &&
+      edge &&
+      ctx.device === 'apple' &&
+      c.thickness !== undefined &&
+      c.thickness !== null
+    )
+      ctx.warning(
+        [...path, 'thickness'],
+        '`thickness` has no effect on Apple Watch - an edge `swipe_confirm` is drawn there as the straight track of the list, at the top of the screen',
+      );
+    else if (thickness < ARC_THICKNESS.min || thickness > ARC_THICKNESS.max)
       ctx.warning(
         [...path, 'thickness'],
         `the watch draws an arc between ${ARC_THICKNESS.min} and ${ARC_THICKNESS.max} dp thick`,
@@ -696,13 +746,16 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
       type === 'arc_slider' &&
       c.tile_step !== undefined &&
       c.tile_step !== null
-    )
-      checkTileStep(
-        ctx,
-        c,
-        path,
-        c.style === 'dots' ? arcDots(sweep, edge) : arcSegments(sweep, edge),
-      );
+    ) {
+      if (ctx.device === 'apple') appleTileStep(ctx, path);
+      else
+        checkTileStep(
+          ctx,
+          c,
+          path,
+          c.style === 'dots' ? arcDots(sweep, edge) : arcSegments(sweep, edge),
+        );
+    }
     if (type === 'arc_slider' && isTrue(c.buttons) && sweep >= 360)
       ctx.warning(
         [...path, 'buttons'],
@@ -713,7 +766,9 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
     const dial = type !== 'swipe_confirm';
     if (c.size !== undefined && c.size !== null && dial) {
       const size = Number(c.size);
-      if (edge)
+      // The Apple Watch screen is not round: an edge dial is drawn there
+      // like the one in the list, at its `size`.
+      if (edge && ctx.device !== 'apple')
         ctx.warning(
           [...path, 'size'],
           '`size` only applies to a dial in the list: an edge arc follows the screen',
@@ -911,7 +966,8 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
         path: [...path, 'open'],
       });
     }
-    if (c.action)
+    // A link the watch cannot read leaves the button its action.
+    if (link && c.action)
       ctx.warning(
         [...path, 'action'],
         'a button with `open` opens its target and never runs `action`',
@@ -978,8 +1034,10 @@ function walkTree(
   }
   // An arc that covers the top of the screen takes the place of the time
   // and of the curved text. Losing the time is the point of a full-screen
-  // dial; losing a text that was written on purpose deserves a word.
-  if (tree.curved.length)
+  // dial; losing a text that was written on purpose deserves a word. Not on
+  // Apple Watch: an edge control lies flat at the top of the screen there,
+  // and nothing covers the title the curved text has become.
+  if (tree.curved.length && ctx.device !== 'apple')
     for (const edge of tree.edges)
       if (arcCovers(edge.arc, 0, TOP_TEXT_REACH))
         ctx.warning(
@@ -1175,6 +1233,13 @@ function checkActions(ctx: Ctx, cfg: Record<string, unknown>) {
         ctx.error(path, 'an `atv` action needs `key` or `app_link`');
       if (ctx.needsAtvConnector === null && !hasConnectorOfType(ctx, 'atv'))
         ctx.needsAtvConnector = path;
+      if (ctx.device === 'apple' && !ctx.appleAtvNoted) {
+        ctx.appleAtvNoted = true;
+        ctx.warning(
+          path,
+          'Apple Watch does not run `atv` actions - the watch cannot reach the TV on its own there, send the key through Home Assistant instead',
+        );
+      }
       if (
         typeof def.connector === 'string' &&
         def.connector &&
@@ -1361,6 +1426,221 @@ function padsOnTile(ctx: Ctx, root: unknown, trail: string[] = []): number {
   );
 }
 
+/**
+ * The blocks of a tile's tree in the order met, includes followed. Those a
+ * `!is_tile` condition keeps off tiles are left out unless `offTile` asks
+ * for them: the watch still reads their sources.
+ */
+function blocksOnTile(
+  ctx: Ctx,
+  root: unknown,
+  offTile = false,
+  found: Record<string, unknown>[] = [],
+  trail: string[] = [],
+): Record<string, unknown>[] {
+  if (!isPlainObject(root)) return found;
+  if (!offTile && APP_ONLY_CONDITION.test(String(root.condition ?? '')))
+    return found;
+  found.push(root);
+  if (root.type === 'screen' && typeof root.id === 'string') {
+    if (trail.includes(root.id) || trail.length >= MAX_SCREEN_DEPTH)
+      return found;
+    return blocksOnTile(ctx, ctx.screens.get(root.id)?.root, offTile, found, [
+      ...trail,
+      root.id,
+    ]);
+  }
+  const children = Array.isArray(root.children) ? root.children : [];
+  children.forEach((child) => blocksOnTile(ctx, child, offTile, found, trail));
+  return found;
+}
+
+/**
+ * On Apple Watch a tile is a Smart Stack widget. These controls are read
+ * there, not set: a tap opens them in the app.
+ */
+const APPLE_WIDGET_READ_ONLY = new Set([
+  'slider',
+  'stepper',
+  'range_slider',
+  'arc_slider',
+  'arc_range',
+  'ring_select',
+  'xy_pad',
+]);
+
+/**
+ * What these controls need to be shown by a widget: they have no value it
+ * could write, so without any of these fields nothing is left of them.
+ */
+const APPLE_WIDGET_NEEDS: Record<string, string[]> = {
+  xy_pad: ['label'],
+};
+
+/** Blocks a widget shows as a toggle: a tap runs their action there. */
+const APPLE_WIDGET_TOGGLES = new Set(['toggle', 'swipe_confirm']);
+
+/** Blocks an Apple Watch widget does not show at all. */
+const APPLE_WIDGET_HIDDEN = new Set([
+  'image',
+  'graph',
+  'input',
+  'voice',
+  'mic',
+]);
+
+const quoted = (types: string[]) => types.map((t) => `\`${t}\``).join(', ');
+
+/**
+ * What an Apple Watch widget keeps of a tile: the controls it shows without
+ * setting them, with where a tap on them leads, and the blocks it leaves
+ * out. A control opens alone when a screen declares its `key`, which is
+ * where the app looks for it; otherwise the tap opens the screen of the
+ * tile, and nothing when the tile has none.
+ */
+function checkAppleWidget(
+  ctx: Ctx,
+  path: Path,
+  blocks: Record<string, unknown>[],
+  screen: string | null,
+) {
+  const note = (list: string[], item: string) => {
+    if (!list.includes(item)) list.push(item);
+  };
+  const blank = (value: unknown) => String(value ?? '').trim() === '';
+  const alone: string[] = [];
+  const elsewhere: string[] = [];
+  const hidden: string[] = [];
+  for (const block of blocks) {
+    const type = String(block.type ?? '');
+    if (APPLE_WIDGET_HIDDEN.has(type)) note(hidden, `\`${type}\``);
+    // A button or a toggle that takes a tap with nothing to read: the app
+    // still draws it, the widget does not. A `swipe_confirm` is a toggle
+    // there, as on a Wear OS tile.
+    const touched =
+      (type === 'button' && !(blank(block.action) && blank(block.open))) ||
+      (APPLE_WIDGET_TOGGLES.has(type) && !blank(block.action));
+    if (touched && blank(block.label) && blank(block.icon))
+      note(hidden, `\`${type}\` without \`label\` or \`icon\``);
+    if (!APPLE_WIDGET_READ_ONLY.has(type)) continue;
+    const needs = APPLE_WIDGET_NEEDS[type] ?? [];
+    if (needs.length > 0 && needs.every((field) => blank(block[field]))) {
+      note(
+        hidden,
+        `\`${type}\` without ${quoted(needs).replace(', ', ' or ')}`,
+      );
+      continue;
+    }
+    const key = blank(block.key) ? null : String(block.key);
+    const opensAlone =
+      key !== null && ctx.widgetKeys.has(key) && !ctx.tileKeys.has(key);
+    note(opensAlone ? alone : elsewhere, `\`${type}\``);
+  }
+  const readOnly = (types: string[]) =>
+    `on Apple Watch a tile is a Smart Stack widget: ${types.join(', ')} cannot be set there - the widget shows them read-only and a tap`;
+  if (alone.length > 0)
+    ctx.warning(path, `${readOnly(alone)} opens the control alone in the app`);
+  if (elsewhere.length > 0)
+    ctx.warning(
+      path,
+      screen !== null
+        ? `${readOnly(elsewhere)} opens the screen \`${screen}\`. With a \`key\` declared in a screen, the control opens alone`
+        : `${readOnly(elsewhere)} only opens the app, not the control: the tile has no \`screen\` to open, and only a control with a \`key\` declared in a screen opens alone`,
+    );
+  if (hidden.length > 0)
+    ctx.warning(
+      path,
+      `an Apple Watch widget does not show ${hidden.join(', ')}`,
+    );
+}
+
+/** What a Smart Stack widget keeps of a tile, under its header. */
+const APPLE_WIDGET_ROWS = 2;
+const APPLE_WIDGET_ITEMS = 4;
+
+/** Blocks a widget walks through: their children take the rows. */
+const APPLE_WIDGET_THROUGH = new Set(['column', 'row', 'box', 'screen']);
+
+/**
+ * The types of the blocks a widget has no room left for: it keeps two rows,
+ * four items on a row, in the order written (`WidgetTile` on the watch,
+ * `flattenTile` in the editor). Only the blocks sure to be shown are
+ * counted, those without a `condition`: the answer is a floor, never a false
+ * alarm. A block with nothing to read takes no room, as on the watch.
+ */
+function beyondAppleWidget(
+  ctx: Ctx,
+  root: unknown,
+  owner: string | null,
+): string[] {
+  const blank = (value: unknown) => String(value ?? '').trim() === '';
+  const beyond: string[] = [];
+  let rows = 0;
+  const leave = (type: string) => {
+    if (!beyond.includes(type)) beyond.push(type);
+  };
+  /** A block the widget shows for sure, as far as the config tells. */
+  const sure = (node: unknown): node is Record<string, unknown> =>
+    isPlainObject(node) &&
+    (blank(node.condition) || String(node.condition).trim() === 'is_tile');
+  /** Does this simple block give an item to read? */
+  const readable = (c: Record<string, unknown>): boolean => {
+    const type = String(c.type ?? '');
+    if (APPLE_WIDGET_HIDDEN.has(type)) return false;
+    if (type === 'text') return !(blank(c.value) && blank(c.icon));
+    if (type === 'button' || APPLE_WIDGET_TOGGLES.has(type))
+      return !(blank(c.label) && blank(c.icon));
+    const needs = APPLE_WIDGET_NEEDS[type];
+    if (needs) return !needs.every((field) => blank(c[field]));
+    return APPLE_WIDGET_READ_ONLY.has(type);
+  };
+  const push = (types: string[]) => {
+    if (rows < APPLE_WIDGET_ROWS) rows += 1;
+    else types.forEach(leave);
+  };
+  const childrenOf = (c: Record<string, unknown>) =>
+    (Array.isArray(c.children) ? c.children : []).filter(sure);
+  // `trail`: the screens being walked, to stop a screen that includes
+  // itself; `depth`: how many includes were followed.
+  const walk = (node: unknown, trail: string[], depth: number) => {
+    if (!sure(node)) return;
+    const type = String(node.type ?? '');
+    if (type === 'column' || type === 'box') {
+      childrenOf(node).forEach((child) => walk(child, trail, depth));
+    } else if (type === 'row') {
+      const children = childrenOf(node);
+      // A row holding a container, an include or an `arc` is walked through;
+      // a row of simple blocks is one line of items.
+      const nested = children.some(
+        (child) =>
+          APPLE_WIDGET_THROUGH.has(String(child.type ?? '')) ||
+          child.type === 'arc',
+      );
+      if (nested) {
+        children.forEach((child) => walk(child, trail, depth));
+        return;
+      }
+      const items = children.filter(readable).map((c) => String(c.type));
+      if (items.length === 0) return;
+      const fits = rows < APPLE_WIDGET_ROWS;
+      push(items);
+      if (fits) items.slice(APPLE_WIDGET_ITEMS).forEach(leave);
+    } else if (type === 'arc') {
+      push([type]);
+    } else if (type === 'screen') {
+      const id = blank(node.id) ? null : String(node.id);
+      const target = id === null ? undefined : ctx.screens.get(id);
+      if (id === null || !target) return;
+      if (trail.includes(id) || depth >= MAX_SCREEN_DEPTH) return;
+      walk(target.root, [...trail, id], depth + 1);
+    } else if (readable(node)) {
+      push([type]);
+    }
+  };
+  walk(root, owner === null ? [] : [owner], 0);
+  return beyond;
+}
+
 function checkTiles(ctx: Ctx, cfg: Record<string, unknown>) {
   if (cfg.tiles !== undefined && !Array.isArray(cfg.tiles)) {
     ctx.error(['tiles'], 'expected a list of tiles');
@@ -1396,16 +1676,34 @@ function checkTiles(ctx: Ctx, cfg: Record<string, unknown>) {
       (typeof t.screen === 'string'
         ? ctx.screens.get(t.screen)?.root
         : undefined);
-    if (root !== undefined && root !== null && padsOnTile(ctx, root) > 0)
+    if (
+      ctx.device !== 'apple' &&
+      root !== undefined &&
+      root !== null &&
+      padsOnTile(ctx, root) > 0
+    )
       ctx.warning(
         path,
         'an xy_pad cannot be set from a tile: it is shown read-only and a tap opens it in quick mode. Hide it there with `condition: "!is_tile"` and keep the tile for taps',
       );
+    if (ctx.device === 'apple' && root !== undefined && root !== null) {
+      const screen = typeof t.screen === 'string' && t.screen ? t.screen : null;
+      checkAppleWidget(ctx, path, blocksOnTile(ctx, root), screen);
+      // A tile that takes the tree of its screen walks it from inside: that
+      // screen cannot be included again.
+      const owner = t.root === undefined || t.root === null ? screen : null;
+      const beyond = beyondAppleWidget(ctx, root, owner);
+      if (beyond.length > 0)
+        ctx.warning(
+          path,
+          `an Apple Watch widget keeps a header and ${APPLE_WIDGET_ROWS} rows of ${APPLE_WIDGET_ITEMS} items at most, in the order written: ${quoted(beyond)} ${beyond.length > 1 ? 'come after them and are' : 'comes after them and is'} left out there`,
+        );
+    }
   });
   if (tiles.length > 3 && ctx.device === 'apple')
     ctx.warning(
       ['tiles'],
-      'Apple Watch has 3 tile slots - tiles beyond the third reach Wear OS only',
+      'Apple Watch has 3 tile widgets - a tile beyond the third shows there only once picked in the app settings',
     );
 }
 
@@ -1466,8 +1764,99 @@ function checkComplications(ctx: Ctx, cfg: Record<string, unknown>) {
   if (complications.length > 3 && ctx.device === 'apple')
     ctx.warning(
       ['complications'],
-      'Apple Watch has 3 complication slots - complications beyond the third reach Wear OS only',
+      'Apple Watch has 3 complication slots - a complication beyond the third shows there only once picked in the app settings',
     );
+}
+
+// ---------- Apple Watch: how often a widget reads ----------
+
+/** watchOS redraws a widget or a complication every 15 minutes at most. */
+const APPLE_WIDGET_REFRESH_S = 900;
+
+/** The sources the templates of `value` name, whatever its shape. */
+function sourcesNamed(value: unknown, found: Set<string>) {
+  if (typeof value === 'string') {
+    const refs = newRefs();
+    templateRefs(value, refs);
+    refs.roots.forEach((name) => found.add(name));
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => sourcesNamed(item, found));
+  } else if (isPlainObject(value)) {
+    Object.values(value).forEach((item) => sourcesNamed(item, found));
+  }
+}
+
+/**
+ * The fields of a block whose templates name the sources the watch reads
+ * for it (`collectSourceNeeds` in both apps). A field left out, like
+ * `icon_color`, or `source` on anything but a graph, makes it read nothing.
+ */
+const SOURCE_FIELDS: Record<string, string[]> = {
+  text: ['value', 'color', 'icon'],
+  button: ['label', 'color', 'icon'],
+  arc: ['value', 'max', 'color'],
+  slider: ['value', 'label', 'color'],
+  range_slider: ['low', 'high', 'label', 'color'],
+  arc_slider: ['value', 'label', 'caption', 'color'],
+  arc_range: ['low', 'high', 'label', 'caption', 'color'],
+  ring_select: ['value', 'label', 'color'],
+  xy_pad: ['x', 'y', 'value', 'label', 'colors'],
+  swipe_confirm: ['value', 'label', 'color', 'icon'],
+  image: ['url', 'headers'],
+  toggle: ['value', 'label', 'icon'],
+  stepper: ['value', 'label'],
+  input: ['label', 'icon'],
+  voice: ['label', 'icon'],
+  curved_text: ['value', 'color'],
+};
+
+/**
+ * A source read by a tile or a complication, whose `refresh` asks for more
+ * than a widget gets on Apple Watch: said once per source, and only for a
+ * pace the config wrote. The watch reads every source of a tile's tree,
+ * hidden blocks and included screens too.
+ */
+function checkAppleRefresh(ctx: Ctx, cfg: Record<string, unknown>) {
+  const sources = isPlainObject(cfg.sources) ? cfg.sources : {};
+  const read = new Set<string>();
+  for (const tile of Array.isArray(cfg.tiles) ? cfg.tiles : []) {
+    if (!isPlainObject(tile)) continue;
+    const root =
+      tile.root ??
+      (typeof tile.screen === 'string'
+        ? ctx.screens.get(tile.screen)?.root
+        : undefined);
+    for (const block of blocksOnTile(ctx, root, true)) {
+      if (typeof block.condition === 'string') {
+        const refs = newRefs();
+        conditionRefs(block.condition, refs);
+        refs.roots.forEach((name) => read.add(name));
+      }
+      const type = String(block.type ?? '');
+      // A graph names its source directly.
+      if (type === 'graph' && typeof block.source === 'string')
+        read.add(block.source);
+      for (const field of SOURCE_FIELDS[type] ?? [])
+        sourcesNamed(block[field], read);
+    }
+  }
+  for (const comp of Array.isArray(cfg.complications)
+    ? cfg.complications
+    : []) {
+    if (!isPlainObject(comp)) continue;
+    for (const field of ['value', 'title', 'icon'])
+      sourcesNamed(comp[field], read);
+  }
+  for (const [name, def] of Object.entries(sources)) {
+    if (!read.has(name) || !isPlainObject(def)) continue;
+    if (def.refresh === undefined || def.refresh === null) continue;
+    const refresh = Number(def.refresh);
+    if (Number.isNaN(refresh) || refresh >= APPLE_WIDGET_REFRESH_S) continue;
+    ctx.warning(
+      ['sources', name, 'refresh'],
+      `on Apple Watch a widget or a complication is read again every 15 minutes at most: \`refresh: ${def.refresh}\` only holds in the app there`,
+    );
+  }
 }
 
 // ---------- reference pass ----------

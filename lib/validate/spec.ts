@@ -295,10 +295,17 @@ export const WIDGET_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
  * `widget/<key>` opens one control alone (quick mode). Group 1 is the kind,
  * group 2 the id. As on the watch (`LaunchTarget.parse`), the scheme and
  * the kind read in any case, and a query or a fragment is ignored; the id
- * keeps its case.
+ * keeps its case. Ignored does not mean free: like `java.net.URI`, the watch
+ * refuses a link whose query or fragment holds a space, a brace (so any
+ * `{{ expression }}`) or a stray `%`, and a button then runs its `action`.
  */
-export const OPEN_LINK =
-  /^weardash:\/\/(screen|widget)\/([A-Za-z0-9_.-]{1,64})(?:[?#].*)?$/i;
+const URI_TAIL =
+  "(?:[A-Za-z0-9_.!~*'();/?:@&=+$,[\\]-]|%[0-9A-Fa-f]{2}|" +
+  '[^\\x00-\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])*';
+export const OPEN_LINK = new RegExp(
+  `^weardash://(screen|widget)/([A-Za-z0-9_.-]{1,64})(?:\\?${URI_TAIL})?(?:#${URI_TAIL})?$`,
+  'i',
+);
 
 /**
  * Upper bound of `debounce_ms`. Beyond the watch's maximum wait (1.5 s after
