@@ -1,4 +1,4 @@
-import { LineCounter, parseDocument } from 'yaml';
+import { LineCounter, isAlias, isCollection, parseDocument, visit } from 'yaml';
 import {
   ACTIONS,
   ACTION_TYPE_ALIASES,
@@ -233,8 +233,8 @@ type Ctx = {
   secretUses: { name: string; path: Path }[];
   needsHaConnector: Path | null;
   needsAtvConnector: Path | null;
-  /** The Apple Watch note on `atv` actions is raised once, on the first one. */
-  appleAtvNoted: boolean;
+  /** Names of the `atv` actions: an Apple Watch widget runs none of them. */
+  atvActions: Set<string>;
 };
 
 const hasConnectorOfType = (ctx: Ctx, t: string) =>
@@ -301,6 +301,44 @@ export function validateConfig(
   }
   if (doc.errors.length) return finish(issues);
 
+  if (options.device === 'apple')
+    visit(doc, {
+      // libyaml, on the Apple app, stops at an unquoted text of an inline
+      // object or list when a colon touches a flow indicator, after a key
+      // (`{a:}`, `{a :[1]}`) or inside a value (`{u: http://x/a:?b}`): the
+      // whole config is refused.
+      Scalar(_, node, parents) {
+        if (node.type !== 'PLAIN' || !node.range) return;
+        if (!parents.some((p) => isCollection(p) && p.flow)) return;
+        const [start, end] = node.range;
+        const written = text.slice(start, end);
+        const inside = /:[,?[\]{}]/.test(written);
+        if (!inside && !/^\s*:[,?[\]{}]/.test(text.slice(end))) return;
+        issues.push({
+          severity: 'warning',
+          path: '',
+          message: `Apple Watch cannot read this config: ${inside ? `put quotes around \`${written}\`` : `put a space after the colon of \`${written}\``}`,
+          line: lc.linePos(start).line,
+        });
+      },
+    });
+
+  // Neither watch app reads them: kaml and the Apple parser both refuse the
+  // whole config. One message is enough, on the first one.
+  visit(doc, {
+    Node(_, node) {
+      const anchor = isAlias(node) ? node.source : node.anchor;
+      if (!anchor) return;
+      issues.push({
+        severity: 'error',
+        path: '',
+        message: `the watch does not read YAML anchors and aliases: write the value of \`${anchor}\` again where it is used`,
+        line: node.range ? lc.linePos(node.range[0]).line : undefined,
+      });
+      return visit.BREAK;
+    },
+  });
+
   const data = doc.toJS() as unknown;
   if (!isPlainObject(data)) {
     issues.push({
@@ -349,7 +387,7 @@ export function validateConfig(
     secretUses: [],
     needsHaConnector: null,
     needsAtvConnector: null,
-    appleAtvNoted: false,
+    atvActions: new Set(),
   };
 
   checkTopLevel(ctx, cfg);
@@ -532,7 +570,7 @@ function walkComponent(ctx: Ctx, node: unknown, path: Path, tree: Tree) {
     if (ctx.device === 'apple')
       ctx.warning(
         path,
-        'the `mic` block does nothing on Apple Watch - Android TV voice search is not available there',
+        'the `mic` block may not work on Apple Watch - watchOS can block the direct connection it needs to the TV',
       );
   }
   if (type === 'screen') {
@@ -1233,13 +1271,13 @@ function checkActions(ctx: Ctx, cfg: Record<string, unknown>) {
         ctx.error(path, 'an `atv` action needs `key` or `app_link`');
       if (ctx.needsAtvConnector === null && !hasConnectorOfType(ctx, 'atv'))
         ctx.needsAtvConnector = path;
-      if (ctx.device === 'apple' && !ctx.appleAtvNoted) {
-        ctx.appleAtvNoted = true;
+      // Said once, on the first one
+      if (ctx.device === 'apple' && ctx.atvActions.size === 0)
         ctx.warning(
           path,
-          'Apple Watch does not run `atv` actions - the watch cannot reach the TV on its own there, send the key through Home Assistant instead',
+          '`atv` actions may not work on Apple Watch - watchOS can block a direct connection to the TV, and a widget never runs them: sending the key through Home Assistant works everywhere',
         );
-      }
+      ctx.atvActions.add(name);
       if (
         typeof def.connector === 'string' &&
         def.connector &&
@@ -1319,6 +1357,11 @@ function checkTls(ctx: Ctx, cfg: Record<string, unknown>) {
       ctx.error(
         [...path, 'ca'],
         'expected PEM content (-----BEGIN CERTIFICATE-----)',
+      );
+    } else if (def.ca && ctx.device === 'apple') {
+      ctx.warning(
+        [...path, 'ca'],
+        'under a `ca`, Apple Watch refuses a server certificate valid for more than 825 days - issue a shorter one, or remove `ca` and accept the fingerprint on the watch',
       );
     }
     if (
@@ -1511,6 +1554,7 @@ function checkAppleWidget(
   const alone: string[] = [];
   const elsewhere: string[] = [];
   const hidden: string[] = [];
+  const fails: string[] = [];
   for (const block of blocks) {
     const type = String(block.type ?? '');
     if (APPLE_WIDGET_HIDDEN.has(type)) note(hidden, `\`${type}\``);
@@ -1522,6 +1566,13 @@ function checkAppleWidget(
       (APPLE_WIDGET_TOGGLES.has(type) && !blank(block.action));
     if (touched && blank(block.label) && blank(block.icon))
       note(hidden, `\`${type}\` without \`label\` or \`icon\``);
+    // A well-formed `open:` wins over the action of a button.
+    else if (
+      touched &&
+      ctx.atvActions.has(String(block.action)) &&
+      !(type === 'button' && OPEN_LINK.test(String(block.open ?? '')))
+    )
+      note(fails, `\`${String(block.action)}\``);
     if (!APPLE_WIDGET_READ_ONLY.has(type)) continue;
     const needs = APPLE_WIDGET_NEEDS[type] ?? [];
     if (needs.length > 0 && needs.every((field) => blank(block[field]))) {
@@ -1546,6 +1597,11 @@ function checkAppleWidget(
       screen !== null
         ? `${readOnly(elsewhere)} opens the screen \`${screen}\`. With a \`key\` declared in a screen, the control opens alone`
         : `${readOnly(elsewhere)} only opens the app, not the control: the tile has no \`screen\` to open, and only a control with a \`key\` declared in a screen opens alone`,
+    );
+  if (fails.length > 0)
+    ctx.warning(
+      path,
+      `an Apple Watch widget cannot send keys to the TV: a tap that runs ${fails.join(', ')} only shows an error there - it works from the screen in the app`,
     );
   if (hidden.length > 0)
     ctx.warning(
